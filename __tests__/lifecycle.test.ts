@@ -1,5 +1,6 @@
 import { spawn } from 'child_process';
-import { createServer, type Socket } from 'net';
+import http2 from 'http2';
+import { createServer, type AddressInfo, type Socket } from 'net';
 import path from 'path';
 import * as grpc from '@grpc/grpc-js';
 import * as protoLoader from '@grpc/proto-loader';
@@ -30,6 +31,8 @@ const TELEMETRY_VARS = [
   'ENABLE_TRACING',
   'PYROSCOPE_ADDR',
   'ENABLE_PROFILING',
+  'OTEL_LOGS_EXPORTER',
+  'OTEL_METRIC_EXPORT_INTERVAL',
   'LOG_LEVEL',
   'SERVICE_VERSION',
 ];
@@ -97,6 +100,34 @@ function convert(c: any, md?: grpc.Metadata): Promise<void> {
       (err: Error | null) => (err ? reject(err) : resolve()),
     ),
   );
+}
+
+/** An OTLP/gRPC collector that accepts every export and remembers which signals were sent. */
+async function recordingCollector() {
+  const calls: string[] = [];
+  const server = http2.createServer();
+  const sessions = new Set<http2.ServerHttp2Session>();
+  server.on('session', (session) => sessions.add(session));
+  server.on('stream', (stream, headers) => {
+    calls.push(String(headers[':path']));
+    stream.on('error', () => undefined);
+    stream.resume();
+    stream.respond(
+      { ':status': 200, 'content-type': 'application/grpc' },
+      { waitForTrailers: true },
+    );
+    stream.on('wantTrailers', () => stream.sendTrailers({ 'grpc-status': '0' }));
+    stream.end(Buffer.from([0, 0, 0, 0, 0])); // one empty response message
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  return {
+    port: (server.address() as AddressInfo).port,
+    signals: () => [...new Set(calls.map((c) => c.split('.')[3]))].sort(),
+    close: () => {
+      sessions.forEach((s) => s.destroy());
+      server.close();
+    },
+  };
 }
 
 describe('server process', () => {
@@ -231,7 +262,38 @@ describe('server process', () => {
     }
   }, 60000);
 
-  it('an unusable setting is one JSON line and exit 1, no stack on stdout', async () => {
+  it.each([
+    [undefined, ['logs', 'metrics', 'trace']],
+    ['none', ['metrics', 'trace']],
+  ])(
+    'OTEL_LOGS_EXPORTER=%s: the collector receives %j',
+    async (logsExporter, expected) => {
+      const collector = await recordingCollector();
+      const port = await freePort();
+      const p = start({
+        PORT: String(port),
+        OTEL_EXPORTER_OTLP_ENDPOINT: `http://127.0.0.1:${collector.port}`,
+        ...(logsExporter ? { OTEL_LOGS_EXPORTER: logsExporter } : {}),
+      });
+      try {
+        await p.waitFor('"starting"');
+        const c = client(port);
+        await convert(c);
+        c.close();
+        p.child.kill('SIGTERM'); // the shutdown flushes every signal
+        expect(await p.exited).toBe(0);
+        expect(collector.signals()).toEqual(expected);
+        // The logs stay on stdout either way.
+        expect(p.lines().map((l) => l.message)).toContain('Currency conversion successful');
+      } finally {
+        if (p.child.exitCode === null) p.child.kill('SIGKILL');
+        collector.close();
+      }
+    },
+    60000,
+  );
+
+  it('an unusable setting is one JSON line and exit 1, its stack inside the object', async () => {
     const taken = createServer();
     await new Promise<void>((r) => taken.listen(0, '::', r));
     const port = (taken.address() as { port: number }).port;
@@ -240,8 +302,8 @@ describe('server process', () => {
       expect(await p.exited).toBe(1);
       const last = p.lines().pop();
       expect(last).toMatchObject({ severity: 'error', service: 'currency-service' });
-      expect(typeof last.error).toBe('string');
-      expect(JSON.stringify(last)).not.toContain('    at ');
+      expect(last.error).not.toContain('\n    at ');
+      expect(last.stack).toContain('\n    at ');
     } finally {
       taken.close();
     }

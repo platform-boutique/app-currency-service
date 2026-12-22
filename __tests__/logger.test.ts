@@ -2,7 +2,12 @@ import { context, INVALID_SPAN_CONTEXT, trace } from '@opentelemetry/api';
 import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-hooks';
 import { BasicTracerProvider } from '@opentelemetry/sdk-trace-base';
 import { createLogger, levelFromEnv, severityOf } from '../src/logger';
-import { fatalLine } from '../src/fatal';
+import { fatalLine, warningLine } from '../src/fatal';
+import { MAX_STACK_CHARS } from '../src/stack';
+
+class DeprecationWarning extends Error {
+  name = 'DeprecationWarning';
+}
 
 function capture(opts: Parameters<typeof createLogger>[2] = {}) {
   const lines: string[] = [];
@@ -45,11 +50,29 @@ describe('log shape', () => {
     expect(severityOf(label)).toBe(want);
   });
 
-  it('an error becomes one string without a stack', () => {
+  it('an Error becomes one string, its stack a string inside the same object', () => {
     const { logger, parsed } = capture();
     logger.error({ error: new TypeError('boom') }, 'failed');
-    expect(parsed()[0].error).toBe('TypeError: boom');
-    expect(JSON.stringify(parsed()[0])).not.toContain('stack');
+    logger.error(new RangeError('bare'), 'failed too');
+    const [a, b] = parsed();
+    expect(a.error).toBe('TypeError: boom');
+    expect(a.stack).toMatch(/^TypeError: boom\n\s+at /);
+    expect(b.error).toBe('RangeError: bare');
+    expect(b.stack).toMatch(/^RangeError: bare\n\s+at /);
+  });
+
+  it('an expected failure (a string) has no stack', () => {
+    const { logger, parsed } = capture();
+    logger.warn({ error: 'unsupported currency' }, 'Conversion failed');
+    expect(parsed()[0]).not.toHaveProperty('stack');
+  });
+
+  it('a stack is bounded', () => {
+    const error = new Error('deep');
+    error.stack = `Error: deep\n${'    at f (file.ts:1:1)\n'.repeat(2000)}`;
+    const { logger, parsed } = capture();
+    logger.error({ error }, 'failed');
+    expect(parsed()[0].stack.length).toBe(MAX_STACK_CHARS);
   });
 
   it.each([
@@ -124,6 +147,36 @@ describe('fatal line', () => {
       service: 'currency-service',
       version: 'dev',
       error: 'Error: bad port',
+      stack: expect.stringMatching(/^Error: bad port\n\s+at /),
     });
+  });
+
+  it('keeps a multi-line message and the stack inside one line', () => {
+    const fatal = fatalLine(new Error('boom\nsecond line'), 'uncaught exception', {});
+    expect(fatal.trimEnd()).not.toContain('\n');
+    expect(JSON.parse(fatal)).toMatchObject({
+      severity: 'error',
+      error: 'Error: boom\nsecond line',
+      stack: expect.stringContaining('    at '),
+    });
+  });
+
+  it('a value that is not an Error has no stack', () => {
+    const line = JSON.parse(fatalLine('just text', 'unhandled rejection', {}));
+    expect(line.error).toBe('just text');
+    expect(line).not.toHaveProperty('stack');
+  });
+
+  it('a process warning is one JSON line with severity warning and no stack', () => {
+    const line = warningLine(new DeprecationWarning('old thing'), {});
+    expect(line.trimEnd()).not.toContain('\n');
+    const parsed = JSON.parse(line);
+    expect(parsed).toMatchObject({
+      severity: 'warning',
+      message: 'process warning',
+      service: 'currency-service',
+      error: 'DeprecationWarning: old thing',
+    });
+    expect(parsed).not.toHaveProperty('stack');
   });
 });
