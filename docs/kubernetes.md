@@ -27,6 +27,8 @@ The Node health handler implements `Check` only (no `Watch`); Kubernetes `grpc:`
 
 **Graceful shutdown:** on `SIGTERM` (and `SIGINT`) the server stops accepting new calls (`tryShutdown`), gives in-flight ones up to 2 s before `forceShutdown`, flushes telemetry when it is on (bounded at 2 s) and exits `0`. The worst case (4 s) fits the chart's `terminationGracePeriodSeconds: 5`. Measured: `docker stop` on the idle container returned in 0.24 s with exit code 0; running the build against a stub OTLP receiver, the final traces, metrics and logs batches arrived after `SIGTERM` and the process exited 0.
 
+**Drain against the longest request:** a call reads the rates file and does integer arithmetic, so the longest in-flight request takes milliseconds and the 2 s drain covers it with a wide margin; the drain was not changed. The chart's `terminationGracePeriodSeconds: 5` fits (2 s drain + 2 s flush) only while `preStopSleepSeconds` is 0. With the chart default preStop of 5 s the grace period must be at least 5 + 2 + 2 = 9 s: set `terminationGracePeriodSeconds: 15` (preStop + drain + flush + margin, proposal P1-10) before the preStop sleep is switched back on. The helm values are not part of this repository.
+
 **Security context**
 
 ```yaml

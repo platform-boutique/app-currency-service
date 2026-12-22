@@ -20,6 +20,8 @@ Requirements: Node.js 22 (`.nvmrc`; the table below was produced on 2026-11-22 o
 | Workflow lint | `actionlint` | run on 2026-11-21 (actionlint 1.7.12), no findings; not re-run for the workflows v3.8.0 pin change |
 | Docs | `mkdocs build --strict` (mkdocs 1.6.1 + mkdocs-techdocs-core 1.7.1, Python 3.12 venv) and the link check `python3 -I tools/check-md-links.py .` from `platform-demo-workflows` (relative links in `README.md` and `docs/`) | run, both passed |
 
+**Run again on 2026-12-22 for the log changes** (Node 22.22.2; the host's Node 24 was not used): `npm run format:check`, `typecheck`, `lint` (0 errors, 5 warnings) and `build` passed; `jest --ci --runInBand --coverage` 103 passed in 6 suites (coverage 94.0 % statements, 90.6 % branches); `npm audit --audit-level=high --omit=dev` 0 vulnerabilities; `mkdocs build --strict` and the link check passed (13 relative links, 0 broken). With the image, a Loki and an Alloy container (the OTLP logs go to Loki, traces and metrics are only counted): the same traffic gave 9 log records in Loki without the setting and 0 with `OTEL_LOGS_EXPORTER=none`, while the traces and metrics still arrived; the unit and process tests (`__tests__/lifecycle.test.ts`, a recording collector) show the same for the three signals. `local/check-logs.py` on the container (startup, traffic, collector outage, an injected uncaught exception, unhandled rejection and process warning): every rule passes. A forced heap exhaustion (`--max-old-space-size=32`) still prints the runtime's own 12 lines on stderr and fails the `json` and `dump` rules; that is documented, not fixable in the code. Not run: a node-level collector, the whole-shop smoke test, a Trivy scan of a freshly built image (a scan of an image built from cached layers listed HIGH findings in `busybox` with a fix available in the Alpine repository).
+
 Not run: OTLP export against a real collector (the metrics are pushed, there is no scrape endpoint; the unit tests cover `build_info` and the RPC instruments), several replicas, `docker stop` timing of this image.
 
 ## Running locally
@@ -61,8 +63,9 @@ grpcurl -plaintext -proto proto/health.proto localhost:7000 grpc.health.v1.Healt
 │   ├── telemetryConfig.ts  # telemetry contract (pure functions, unit tested)
 │   ├── metrics.ts       # build_info gauge
 │   ├── reflection.ts    # gRPC server reflection (v1, v1alpha)
-│   ├── logger.ts        # pino factory: shared log shape, trace ids from the active span
-│   ├── fatal.ts         # uncaught exceptions / rejections as one JSON line, exit 1
+│   ├── logger.ts        # pino factory: shared log shape, trace ids from the active span, `stack` of an Error
+│   ├── fatal.ts         # uncaught exceptions / rejections (with stack) and process warnings as one JSON line each, exit 1
+│   ├── stack.ts         # the bounded stack string of an Error
 │   └── client.ts        # smoke-test client
 ├── proto/               # currency.proto, health.proto (loaded at runtime by @grpc/proto-loader)
 ├── data/currency_conversion.json   # EUR-based rates (33 currencies)
