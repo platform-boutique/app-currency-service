@@ -293,6 +293,29 @@ describe('server process', () => {
     60000,
   );
 
+  it('a process warning is one JSON line on stdout, nothing on stderr', async () => {
+    const port = await freePort();
+    const p = start({
+      PORT: String(port),
+      NODE_OPTIONS: `--require=${path.join(__dirname, 'fixtures', 'emit-warning.js')}`,
+    });
+    try {
+      await p.waitFor('"process warning"');
+      p.child.kill('SIGTERM');
+      expect(await p.exited).toBe(0);
+      expect(p.stderr()).toBe('');
+      const warning = p.lines().find((l) => l.message === 'process warning');
+      expect(warning).toMatchObject({
+        severity: 'warning',
+        service: 'currency-service',
+        error: 'DeprecationWarning: old thing',
+      });
+      expect(warning).not.toHaveProperty('stack');
+    } finally {
+      if (p.child.exitCode === null) p.child.kill('SIGKILL');
+    }
+  }, 60000);
+
   it('an unusable setting is one JSON line and exit 1, its stack inside the object', async () => {
     const taken = createServer();
     await new Promise<void>((r) => taken.listen(0, '::', r));
