@@ -29,11 +29,16 @@ LABEL org.opencontainers.image.title="currency-service" \
 
 ENV NODE_ENV=production \
     SERVICE_VERSION=${SERVICE_VERSION} \
-    SERVICE_COMMIT=${SERVICE_COMMIT}
+    SERVICE_COMMIT=${SERVICE_COMMIT} \
+    GRPC_VERBOSITY=NONE
 
 # npm/npx are not needed at runtime (entrypoint is plain node); removing them drops npm's bundled
 # dependencies (tar, pacote, sigstore, ...) from the image CVE surface.
-RUN apk upgrade --no-cache \
+# The CI build cache (registry) reuses this layer while the instruction text is unchanged, and then keeps old packages: change
+# PACKAGES_AS_OF (a date) whenever the scan reports fixable findings that a clean local build does not show (2026-12-22).
+ARG PACKAGES_AS_OF=2026-12-22
+RUN echo "Alpine packages as of ${PACKAGES_AS_OF}" \
+    && apk upgrade --no-cache \
     && rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx \
     && addgroup -S -g 10001 appgroup && adduser -S -u 10001 -G appgroup appuser
 
