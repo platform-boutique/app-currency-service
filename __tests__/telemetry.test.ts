@@ -64,6 +64,35 @@ describe('resolveTelemetryConfig() env matrix', () => {
     expect(c.profilingReason).toMatch(/^off/);
   });
 
+  it.each([
+    [undefined, true, ''],
+    ['', true, ''],
+    ['otlp', true, ''],
+    [' OTLP ', true, ''],
+    ['console', true, 'OTEL_LOGS_EXPORTER=console is not supported'],
+    ['otlp,console', true, 'OTEL_LOGS_EXPORTER=otlp,console is not supported'],
+    ['none', false, 'logs not pushed'],
+    [' NONE ', false, 'logs not pushed'],
+  ])('OTEL_LOGS_EXPORTER=%j -> logs pushed: %s', (value, pushed, reason) => {
+    const c = resolveTelemetryConfig({
+      OTEL_EXPORTER_OTLP_ENDPOINT: EP,
+      OTEL_LOGS_EXPORTER: value,
+      PYROSCOPE_ADDR: PY,
+    });
+    expect(c.pushLogs).toBe(pushed);
+    expect(c.otlpEndpoint).toBe(EP);
+    expect(c.pyroscopeAddr).toBe(PY);
+    if (reason) expect(c.telemetryReason).toContain(reason);
+    else expect(c.telemetryReason).toBe(`on: ${EP}`);
+  });
+
+  it('with telemetry off no logs are pushed', () => {
+    expect(resolveTelemetryConfig({}).pushLogs).toBe(false);
+    expect(resolveTelemetryConfig({ OTEL_LOGS_EXPORTER: 'console' }).telemetryReason).toBe(
+      'off: no OTEL_EXPORTER_OTLP_ENDPOINT',
+    );
+  });
+
   it('resource attributes and Pyroscope tags', () => {
     const c = resolveTelemetryConfig({ HOSTNAME: 'pod-1' });
     expect(resourceAttributes(c)).toEqual({
@@ -99,6 +128,7 @@ const TELEMETRY_VARS = [
   'ENABLE_TRACING',
   'PYROSCOPE_ADDR',
   'ENABLE_PROFILING',
+  'OTEL_LOGS_EXPORTER',
   'DEPLOYMENT_ENVIRONMENT',
   'SERVICE_VERSION',
 ];
@@ -178,6 +208,39 @@ describe('telemetry module', () => {
     expect(nodeSdk.shutdown).toHaveBeenCalled();
     expect(Pyroscope.stop).toHaveBeenCalled();
   });
+
+  it.each([
+    [undefined, 1, false],
+    ['none', 0, true],
+  ])(
+    'OTEL_LOGS_EXPORTER=%s: %i log processors (an empty list, never omitted), pino sending disabled: %s',
+    (logsExporter, processors, sendingDisabled) => {
+      const { NodeSDK } = loadTelemetry({
+        OTEL_EXPORTER_OTLP_ENDPOINT: 'http://127.0.0.1:9',
+        ...(logsExporter ? { OTEL_LOGS_EXPORTER: logsExporter } : {}),
+      });
+      const options = (
+        NodeSDK.mock.calls as unknown as [
+          {
+            logRecordProcessors: unknown[];
+            spanProcessors: unknown[];
+            metricReaders: unknown[];
+            instrumentations: {
+              constructor: { name: string };
+              getConfig(): Record<string, unknown>;
+            }[];
+          },
+        ][]
+      )[0][0];
+      expect(options.logRecordProcessors).toHaveLength(processors);
+      expect(options.spanProcessors).toHaveLength(1); // traces and metrics are never affected
+      expect(options.metricReaders).toHaveLength(1);
+      const pino = options.instrumentations.find(
+        (i) => i.constructor.name === 'PinoInstrumentation',
+      );
+      expect(pino?.getConfig().disableLogSending).toBe(sendingDisabled);
+    },
+  );
 
   it('a hanging flush is cut off after the timeout', async () => {
     const { mod, nodeSdk } = loadTelemetry({ OTEL_EXPORTER_OTLP_ENDPOINT: 'http://127.0.0.1:9' });

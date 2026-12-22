@@ -31,10 +31,10 @@ sequenceDiagram
 |---|---|
 | `src/server.ts` | gRPC server bootstrap, the handlers (`GetSupportedCurrencies`, `Convert`, health `Check`), reflection, SIGTERM drain |
 | `src/currency.ts` | the pure conversion logic (carry, `convertMoney`), unit tested |
-| `src/telemetry.ts`, `telemetryConfig.ts`, `logger.ts`, `fatal.ts` | OTel SDK, RPC metrics, runtime gauges, Pyroscope (each only when enabled), pino JSON logs with trace ids, fatal handler |
+| `src/telemetry.ts`, `telemetryConfig.ts`, `logger.ts`, `fatal.ts`, `stack.ts` | OTel SDK, RPC metrics, runtime gauges, Pyroscope (each only when enabled), pino JSON logs with trace ids and `stack`, fatal handler and process warnings as JSON, the log push switch |
 | `proto/` | `currency.proto` and `health.proto`, loaded at runtime by `@grpc/proto-loader` |
 | `data/currency_conversion.json` | EUR-based rates for 33 currencies |
 
 ## Decisions
 
-[ADR 1](adr/0001-static-eur-rates-file.md).
+[ADR 1](adr/0001-static-eur-rates-file.md). Where the logs are read and why the OTLP log push can be switched off: [ADR 2](adr/0002-logs-from-stdout.md).

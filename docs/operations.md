@@ -23,7 +23,8 @@ Stateless: scale freely. Every replica reads the same baked-in file, so all give
 |---|---|
 | Unknown source or target currency code | `INVALID_ARGUMENT` |
 | Rates file missing or unreadable | the call answers `INTERNAL` (`Failed to load currency data` or `Conversion failed`) and is logged at error level; the file is read on every request and the process keeps running |
-| Uncaught exception or rejection | logged as one JSON line, exit 1 |
+| Uncaught exception or rejection | logged as one JSON line with `stack`, exit 1 |
+| Heap exhausted (out of memory) | the Node runtime prints its own multi-line text (`<--- Last few GCs --->` ... `FATAL ERROR: ... heap out of memory`, stderr, exit 139); the code cannot turn it into JSON, see `observability.md` |
 | Collector unreachable | the service keeps serving; export errors are logged |
 
 ## Runbook

@@ -1,5 +1,6 @@
 import { pino, type Logger, type DestinationStream } from 'pino';
 import { isSpanContextValid, trace } from '@opentelemetry/api';
+import { stackOf } from './stack';
 
 type Env = Record<string, string | undefined>;
 
@@ -43,7 +44,8 @@ export interface LoggerOptions {
 /**
  * The shared log shape (OBS-30): one JSON object per line with `timestamp` (RFC3339 UTC, milliseconds),
  * `severity` (debug, info, warning, error), `message`, `service`, `version`, `trace_id` and `span_id`
- * (hex, only while a valid span is active) and `error` (string; pass `{ error: err }`).
+ * (hex, only while a valid span is active) and `error` (string; pass `{ error: err }`). An Error object also gives
+ * `stack`, the stack trace inside the same object.
  */
 export function createLogger(
   name: string,
@@ -61,9 +63,13 @@ export function createLogger(
       level(label: string) {
         return { severity: severityOf(label) };
       },
+      log(object: Record<string, unknown>) {
+        const stack = stackOf(object.error);
+        return stack ? { ...object, stack } : object;
+      },
     },
     serializers: {
-      // An error becomes one string, never an object with a stack trace.
+      // An error becomes one string, never a nested object.
       error: (e: unknown) => (e instanceof Error ? `${e.name}: ${e.message}` : String(e)),
     },
     // trace_id / span_id of the span that is active when the line is written (a gRPC server span while a
